@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  # Weekly run, to notice when a new Behat or Symfony release breaks the extension
+  schedule:
+    - cron: '0 1 * * 6'
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: PHP ${{ matrix.php }}, ${{ matrix.dependencies }} dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4', '8.5']
+        # lowest: the oldest versions composer.json allows (Behat 4.0, Symfony 7.4)
+        # highest: the newest versions this PHP version can install
+        dependencies: [lowest, highest]
+        include:
+          # dev: the unreleased development versions, to notice breaking changes before they are released
+          - php: '8.5'
+            dependencies: dev
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+          tools: composer:v2
+
+      - name: Validate composer.json
+        run: composer validate --strict
+
+      - name: Allow development versions
+        if: matrix.dependencies == 'dev'
+        run: composer config minimum-stability dev
+
+      - name: Install dependencies
+        run: composer update --no-interaction --no-progress ${{ matrix.dependencies == 'lowest' && '--prefer-lowest' || '' }}
+
+      - name: Show the Behat, Mink and Symfony versions
+        run: composer show | grep -E '^(behat/behat|behat/mink|friends-of-behat/mink-extension|symfony/dependency-injection) '
+
+      - name: Run the tests
+        run: bin/behat --no-interaction --format=progress
+
+  chrome:
+    name: Real Chrome
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      selenium:
+        image: selenium/standalone-chrome:157.0
+        ports:
+          - 4444:4444
+        options: --shm-size=2g
+    env:
+      WEBDRIVER_HOST: http://localhost:4444
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer update --no-interaction --no-progress
+
+      - name: Wait for Selenium
+        run: |
+          for attempt in $(seq 1 30); do
+            curl --silent --fail "$WEBDRIVER_HOST/status" | grep -q '"ready": *true' && exit 0
+            sleep 2
+          done
+          echo "Selenium did not start" && exit 1
+
+      - name: Run the tests in real Chrome
+        run: bin/behat --no-interaction --format=progress --profile=chrome
+
+  static-analysis:
+    name: PHPStan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          coverage: none
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer update --no-interaction --no-progress
+
+      - name: Run PHPStan
+        run: bin/phpstan --no-progress

@@ -1,87 +1,82 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Bex\Behat\BrowserInitialiserExtension\Service;
 
 use Behat\Mink\Exception\UnsupportedDriverActionException;
 use Behat\Mink\Mink;
+use Behat\Mink\Session;
 use Bex\Behat\BrowserInitialiserExtension\ServiceContainer\Config;
+use Closure;
 use Symfony\Component\Console\Output\OutputInterface;
 
+/**
+ * Sizes and closes the browser window of Mink's default session
+ */
 class BrowserWindowHandler
 {
-    /**
-     * @var Mink
-     */
-    private $mink;
-    
-    /**
-     * @var OutputInterface
-     */
-    private $output;
-
-    /**
-     * @var Config $config
-     */
-    private $config;
-
-    /**
-     * @param Mink            $mink
-     * @param OutputInterface $output
-     * @param Config          $config
-     */
-    public function __construct(Mink $mink, OutputInterface $output, Config $config)
-    {
-        $this->mink = $mink;
-        $this->output = $output;
-        $this->config = $config;
+    public function __construct(
+        private readonly Mink $mink,
+        private readonly OutputInterface $output,
+        private readonly Config $config,
+    ) {
     }
 
-    public function initBrowserWindow()
+    public function initBrowserWindow(): void
     {
         if ($this->config->shouldMaximizeWindow()) {
-            $this->maximizeWindow();
+            $this->onDefaultSession(function (Session $session): void {
+                $this->startSession($session);
+                $session->maximizeWindow();
+            });
         } else {
-            $this->resizeWindow($this->config->getWindowWidth(), $this->config->getWindowHeight());
+            $width = $this->config->getWindowWidth();
+            $height = $this->config->getWindowHeight();
+            $this->onDefaultSession(function (Session $session) use ($width, $height): void {
+                $this->startSession($session);
+                $session->resizeWindow($width, $height);
+            });
         }
     }
 
-    public function closeBrowserWindow()
+    public function closeBrowserWindow(): void
     {
         if ($this->config->shouldCloseBrowser()) {
-            $this->closeWindow();
+            $this->onDefaultSession(function (Session $session): void {
+                if ($session->isStarted()) {
+                    $session->stop();
+                }
+            });
         }
     }
 
-    private function maximizeWindow()
+    /**
+     * Mink only starts a session when a page is visited, but the window can only be sized in a started browser
+     */
+    private function startSession(Session $session): void
     {
-        try {
-            $this->mink->getSession()->maximizeWindow();
-        } catch (UnsupportedDriverActionException $e) {
-            return;
-        } catch (\Exception $e) {
-            $this->output->writeln($e->getMessage());
-        }  
+        if (!$session->isStarted()) {
+            $session->start();
+        }
     }
 
-    private function resizeWindow($width, $height)
+    /**
+     * Runs the action on Mink's default session
+     *
+     * Drivers that don't support the action are skipped silently, and other errors are printed without failing
+     * the scenario
+     *
+     * @param Closure(Session): void $action
+     */
+    private function onDefaultSession(Closure $action): void
     {
         try {
-            $this->mink->getSession()->resizeWindow($width, $height);
-        } catch (UnsupportedDriverActionException $e) {
+            $action($this->mink->getSession());
+        } catch (UnsupportedDriverActionException) {
             return;
         } catch (\Exception $e) {
             $this->output->writeln($e->getMessage());
-        }  
-    }
-
-    private function closeWindow()
-    {
-        try {
-            $this->mink->getSession()->stop();
-        } catch (UnsupportedDriverActionException $e) {
-            return;
-        } catch (\Exception $e) {
-            $this->output->writeln($e->getMessage());
-        }  
+        }
     }
 }
