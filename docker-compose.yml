@@ -1,0 +1,25 @@
+# Development environment. Examples:
+#   docker compose run --rm php composer update
+#   docker compose run --rm php bin/behat
+#   PHP_VERSION=8.3 docker compose run --rm php composer update --prefer-lowest
+#
+# The tests in real Chrome need the Selenium service as well:
+#   docker compose --profile chrome up -d selenium
+#   docker compose run --rm php bin/behat --profile=chrome
+services:
+  php:
+    build:
+      context: docker
+      args:
+        PHP_VERSION: ${PHP_VERSION:-8.5}
+    image: behat-browser-initialiser-php:${PHP_VERSION:-8.5}
+    user: "${UID:-1000}:${GID:-1000}"
+    environment:
+      WEBDRIVER_HOST: http://selenium:4444
+    volumes:
+      - .:/app
+
+  selenium:
+    profiles: [chrome]
+    image: selenium/standalone-chrome:157.0
+    shm_size: 2gb
